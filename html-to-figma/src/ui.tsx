@@ -79,15 +79,38 @@ const App = () => {
           return;
       }
 
-      const tempDiv = document.createElement('div');
-      tempDiv.style.position = 'absolute';
-      tempDiv.style.left = '-9999px';
-      tempDiv.style.width = `${viewports[viewport]}px`;
-      tempDiv.innerHTML = contentToImport;
-      document.body.appendChild(tempDiv);
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'absolute';
+      iframe.style.left = '-9999px';
+      iframe.style.top = '0';
+      iframe.style.width = `${viewports[viewport]}px`;
+      iframe.style.height = '2000px'; // Assume a reasonable height for parsing
+      iframe.style.border = 'none';
+      document.body.appendChild(iframe);
 
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (doc) {
+        doc.open();
+        // Add a base style to avoid margin on body
+        const styledContent = `
+          <style>body { margin: 0; padding: 0; }</style>
+          ${contentToImport}
+        `;
+        doc.write(styledContent);
+        doc.close();
+      }
+
+      // Wait for assets and styles to load within the iframe
       setTimeout(async () => {
-        const { layers, styles } = await parseHtmlToFigma(tempDiv, settings);
+        const targetBody = doc?.body || iframe.contentDocument?.body;
+        if (!targetBody) {
+            parent.postMessage({ pluginMessage: { type: 'notify', message: 'Failed to render content' } }, '*');
+            setIsImporting(false);
+            document.body.removeChild(iframe);
+            return;
+        }
+
+        const { layers, styles } = await parseHtmlToFigma(targetBody, settings);
         setExtractedStyles(styles);
         parent.postMessage({
             pluginMessage: {
@@ -97,9 +120,9 @@ const App = () => {
                 settings
             }
         }, '*');
-        document.body.removeChild(tempDiv);
+        document.body.removeChild(iframe);
         setIsImporting(false);
-      }, 100);
+      }, 800); // Increased timeout for better rendering accuracy
     }
   };
 

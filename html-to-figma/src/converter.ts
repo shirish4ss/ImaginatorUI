@@ -57,6 +57,10 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       if (layer.strokes) rect.strokes = layer.strokes;
       if (layer.strokeWeight) rect.strokeWeight = layer.strokeWeight;
       if (layer.cornerRadius) rect.cornerRadius = layer.cornerRadius;
+      if (layer.topLeftRadius !== undefined) rect.topLeftRadius = layer.topLeftRadius;
+      if (layer.topRightRadius !== undefined) rect.topRightRadius = layer.topRightRadius;
+      if (layer.bottomLeftRadius !== undefined) rect.bottomLeftRadius = layer.bottomLeftRadius;
+      if (layer.bottomRightRadius !== undefined) rect.bottomRightRadius = layer.bottomRightRadius;
       if (layer.effects) rect.effects = layer.effects.filter((e: any) => e !== null);
       node = rect;
     } else if (layer.type === 'FRAME' || layer.type === 'GROUP') {
@@ -65,6 +69,10 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       if (layer.strokes) frame.strokes = layer.strokes;
       if (layer.strokeWeight) frame.strokeWeight = layer.strokeWeight;
       if (layer.cornerRadius) frame.cornerRadius = layer.cornerRadius;
+      if (layer.topLeftRadius !== undefined) frame.topLeftRadius = layer.topLeftRadius;
+      if (layer.topRightRadius !== undefined) frame.topRightRadius = layer.topRightRadius;
+      if (layer.bottomLeftRadius !== undefined) frame.bottomLeftRadius = layer.bottomLeftRadius;
+      if (layer.bottomRightRadius !== undefined) frame.bottomRightRadius = layer.bottomRightRadius;
       if (layer.effects) frame.effects = layer.effects.filter((e: any) => e !== null);
       if (layer.clipsContent !== undefined) frame.clipsContent = layer.clipsContent;
 
@@ -84,6 +92,8 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
     if (node) {
       node.x = (layer.x || 0) - parentX;
       node.y = (layer.y || 0) - parentY;
+
+      if (layer.opacity !== undefined) node.opacity = layer.opacity;
 
       if (layer.width && layer.height) {
           node.resize(Math.max(layer.width, 0.01), Math.max(layer.height, 0.01));

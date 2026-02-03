@@ -50,66 +50,100 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
         }
     }
 
-    // Text content
-    if (el.children.length === 0 && el.textContent?.trim()) {
-      layer.type = 'TEXT';
-      layer.characters = el.textContent.trim();
-      layer.fontSize = parseFloat(style.fontSize);
+    // Every container is a FRAME/GROUP, text is handled as child nodes
+    layer.type = options.importAsFrame === false ? 'GROUP' : 'FRAME';
+    layer.children = [];
 
-      const lineHeight = style.lineHeight;
-      if (lineHeight !== 'normal') {
-          layer.lineHeight = { value: parseFloat(lineHeight), unit: lineHeight.includes('px') ? 'PIXELS' : 'PERCENT' };
-      }
+    // Check for layout
+    if (options.autoLayout !== false && (style.display === 'flex' || style.display === 'grid')) {
+        layer.layoutMode = style.flexDirection === 'column' ? 'VERTICAL' : 'HORIZONTAL';
+        layer.itemSpacing = parseFloat(style.gap) || 0;
+        layer.paddingLeft = parseFloat(style.paddingLeft);
+        layer.paddingRight = parseFloat(style.paddingRight);
+        layer.paddingTop = parseFloat(style.paddingTop);
+        layer.paddingBottom = parseFloat(style.paddingBottom);
 
-      const letterSpacing = style.letterSpacing;
-      if (letterSpacing !== 'normal') {
-          layer.letterSpacing = { value: parseFloat(letterSpacing), unit: 'PIXELS' };
-      }
+        if (style.justifyContent === 'center') layer.primaryAxisAlignItems = 'CENTER';
+        else if (style.justifyContent === 'flex-end') layer.primaryAxisAlignItems = 'MAX';
 
-      const color = style.color;
-      const parsed = parseColor(color);
-      colors.add(color);
-      layer.fills = [{ type: 'SOLID', color: { r: parsed.r, g: parsed.g, b: parsed.b }, opacity: parsed.a }];
+        if (style.alignItems === 'center') layer.counterAxisAlignItems = 'CENTER';
+        else if (style.alignItems === 'flex-end') layer.counterAxisAlignItems = 'MAX';
+    }
 
-      const fontFamily = style.fontFamily.split(',')[0].replace(/['"]/g, '');
-      const fontWeight = style.fontWeight;
-      const fontStyle = style.fontStyle;
+    const childNodes = Array.from(el.childNodes);
+    for (const child of childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+            const text = child.textContent?.trim();
+            if (text) {
+                const range = document.createRange();
+                range.selectNodeContents(child);
+                const textRect = range.getBoundingClientRect();
 
-      let figmaStyle = "Regular";
-      if (fontWeight === 'bold' || parseInt(fontWeight) >= 700) {
-          figmaStyle = fontStyle === 'italic' ? 'Bold Italic' : 'Bold';
-      } else if (fontStyle === 'italic') {
-          figmaStyle = 'Italic';
-      }
+                if (textRect.width > 0 && textRect.height > 0) {
+                    const textLayer: any = {
+                        type: 'TEXT',
+                        name: 'text',
+                        x: textRect.left,
+                        y: textRect.top,
+                        width: textRect.width,
+                        height: textRect.height,
+                        characters: child.textContent || "",
+                        fontSize: parseFloat(style.fontSize),
+                    };
 
-      fonts.add(`${fontFamily} ${figmaStyle}`);
-      layer.fontName = { family: fontFamily, style: figmaStyle };
-    } else {
-      layer.type = options.importAsFrame === false ? 'GROUP' : 'FRAME';
-      layer.children = [];
+                    const lineHeight = style.lineHeight;
+                    if (lineHeight !== 'normal') {
+                        textLayer.lineHeight = { value: parseFloat(lineHeight), unit: lineHeight.includes('px') ? 'PIXELS' : 'PERCENT' };
+                    }
 
-      // Check for layout
-      if (options.autoLayout !== false && style.display === 'flex') {
-          layer.layoutMode = style.flexDirection === 'row' ? 'HORIZONTAL' : 'VERTICAL';
-          layer.itemSpacing = parseFloat(style.gap) || 0;
-          layer.paddingLeft = parseFloat(style.paddingLeft);
-          layer.paddingRight = parseFloat(style.paddingRight);
-          layer.paddingTop = parseFloat(style.paddingTop);
-          layer.paddingBottom = parseFloat(style.paddingBottom);
-      }
+                    const color = style.color;
+                    const parsed = parseColor(color);
+                    colors.add(color);
+                    textLayer.fills = [{ type: 'SOLID', color: { r: parsed.r, g: parsed.g, b: parsed.b }, opacity: parsed.a }];
 
-      for (let i = 0; i < el.children.length; i++) {
-        const childLayer = await traverse(el.children[i] as HTMLElement);
-        if (childLayer) {
-          layer.children.push(childLayer);
+                    const fontFamily = style.fontFamily.split(',')[0].replace(/['"]/g, '');
+                    const fontWeight = style.fontWeight;
+                    const fontStyle = style.fontStyle;
+
+                    let figmaStyle = "Regular";
+                    if (fontWeight === 'bold' || parseInt(fontWeight) >= 700) {
+                        figmaStyle = fontStyle === 'italic' ? 'Bold Italic' : 'Bold';
+                    } else if (fontStyle === 'italic') {
+                        figmaStyle = 'Italic';
+                    }
+
+                    fonts.add(`${fontFamily} ${figmaStyle}`);
+                    textLayer.fontName = { family: fontFamily, style: figmaStyle };
+                    layer.children.push(textLayer);
+                }
+            }
+        } else if (child.nodeType === Node.ELEMENT_NODE) {
+            const childLayer = await traverse(child as HTMLElement);
+            if (childLayer) {
+                layer.children.push(childLayer);
+            }
         }
-      }
     }
 
     // Corner radius
-    const borderRadius = parseFloat(style.borderRadius);
-    if (borderRadius > 0) {
-        layer.cornerRadius = borderRadius;
+    const topLeftRadius = parseFloat(style.borderTopLeftRadius);
+    const topRightRadius = parseFloat(style.borderTopRightRadius);
+    const bottomLeftRadius = parseFloat(style.borderBottomLeftRadius);
+    const bottomRightRadius = parseFloat(style.borderBottomRightRadius);
+
+    if (topLeftRadius === topRightRadius && topLeftRadius === bottomLeftRadius && topLeftRadius === bottomRightRadius) {
+        if (topLeftRadius > 0) layer.cornerRadius = topLeftRadius;
+    } else {
+        layer.topLeftRadius = topLeftRadius;
+        layer.topRightRadius = topRightRadius;
+        layer.bottomLeftRadius = bottomLeftRadius;
+        layer.bottomRightRadius = bottomRightRadius;
+    }
+
+    // Opacity
+    const opacity = parseFloat(style.opacity);
+    if (!isNaN(opacity) && opacity < 1) {
+        layer.opacity = opacity;
     }
 
     // Borders
@@ -226,41 +260,53 @@ function parseColor(color: string) {
 }
 
 function parseGradient(gradientStr: string) {
-    if (gradientStr.includes('linear-gradient')) {
-        const matches = gradientStr.match(/linear-gradient\((.*)\)/);
-        if (!matches) return null;
+    const isLinear = gradientStr.includes('linear-gradient');
+    const isRadial = gradientStr.includes('radial-gradient');
 
-        const parts = matches[1].split(/,(?![^(]*\))/).map(p => p.trim());
-        const stops: any[] = [];
+    if (!isLinear && !isRadial) return null;
 
-        // Check if first part is an angle or direction
-        let startIndex = 0;
-        if (parts[0].includes('deg') || parts[0].includes('to ')) {
-            startIndex = 1;
+    const matches = gradientStr.match(/(?:linear|radial)-gradient\((.*)\)/);
+    if (!matches) return null;
+
+    const parts = matches[1].split(/,(?![^(]*\))/).map(p => p.trim());
+    const stops: any[] = [];
+
+    let startIndex = 0;
+    // Skip directional part
+    if (parts[0].includes('deg') || parts[0].includes('to ') || parts[0].includes('at ')) {
+        startIndex = 1;
+    }
+
+    const colorParts = parts.slice(startIndex);
+    colorParts.forEach((part, i) => {
+        const colorMatch = part.match(/(rgba?\(.*?\)|#[a-fA-F0-9]+|\w+)/);
+        if (colorMatch) {
+            const colorStr = colorMatch[0];
+            const positionMatch = part.replace(colorStr, '').trim().match(/(\d+)%/);
+            const position = positionMatch ? parseInt(positionMatch[1]) / 100 : i / (colorParts.length - 1);
+
+            const color = parseColor(colorStr);
+            stops.push({
+                color: { r: color.r, g: color.g, b: color.b },
+                opacity: color.a,
+                position
+            });
         }
+    });
 
-        const colorParts = parts.slice(startIndex);
-        colorParts.forEach((part, i) => {
-            const colorMatch = part.match(/(rgba?\(.*?\)|#[a-fA-F0-9]+|\w+)/);
-            if (colorMatch) {
-                const colorStr = colorMatch[0];
-                const positionMatch = part.replace(colorStr, '').trim().match(/(\d+)%/);
-                const position = positionMatch ? parseInt(positionMatch[1]) / 100 : i / (colorParts.length - 1);
-
-                stops.push({
-                    color: parseColor(colorStr),
-                    position
-                });
-            }
-        });
-
+    if (isLinear) {
         return {
             type: 'GRADIENT_LINEAR',
-            gradientTransform: [[0, 1, 0], [-1, 0, 1]], // Top to bottom
+            gradientTransform: [[0, 1, 0], [-1, 0, 1]], // Simple top-to-bottom
+            gradientStops: stops
+        };
+    } else {
+        return {
+            type: 'GRADIENT_RADIAL',
+            gradientTransform: [[1, 0, 0], [0, 1, 0]], // Simple center-based
             gradientStops: stops
         };
     }
-    return null;
 }
 
 function parseShadow(shadow: string) {
