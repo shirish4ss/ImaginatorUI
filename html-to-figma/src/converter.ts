@@ -1,5 +1,24 @@
 export async function createNodesFromJSON(layers: any[], parent: BaseNode & ChildrenMixin, parentX = 0, parentY = 0) {
-  for (const layer of layers) {
+  const createdNodes: SceneNode[] = [];
+
+  // If we're at the root, find the min X and Y to normalize
+  if (parentX === 0 && parentY === 0 && layers.length > 0) {
+    parentX = Math.min(...layers.map(l => l.x || 0));
+    parentY = Math.min(...layers.map(l => l.y || 0));
+
+    // Also consider current viewport center if parent is the page
+    if (parent.type === 'PAGE') {
+      const center = figma.viewport.center;
+      // We'll adjust parentX/Y so the top-left of the design lands at center
+      parentX -= center.x;
+      parentY -= center.y;
+    }
+  }
+
+  // Sort layers by z-index if available
+  const sortedLayers = [...layers].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+
+  for (const layer of sortedLayers) {
     let node: SceneNode | null = null;
 
     const processFills = (fills: any[]) => {
@@ -29,6 +48,8 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       text.characters = layer.characters || "";
       if (layer.fontSize) text.fontSize = layer.fontSize;
       if (layer.fills) text.fills = processFills(layer.fills);
+      if (layer.lineHeight) text.lineHeight = layer.lineHeight;
+      if (layer.letterSpacing) text.letterSpacing = layer.letterSpacing;
       node = text;
     } else if (layer.type === 'RECTANGLE') {
       const rect = figma.createRectangle();
@@ -45,6 +66,7 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       if (layer.strokeWeight) frame.strokeWeight = layer.strokeWeight;
       if (layer.cornerRadius) frame.cornerRadius = layer.cornerRadius;
       if (layer.effects) frame.effects = layer.effects.filter((e: any) => e !== null);
+      if (layer.clipsContent !== undefined) frame.clipsContent = layer.clipsContent;
 
       if (layer.layoutMode && layer.layoutMode !== 'NONE') {
           frame.layoutMode = layer.layoutMode;
@@ -62,14 +84,22 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
     if (node) {
       node.x = (layer.x || 0) - parentX;
       node.y = (layer.y || 0) - parentY;
+
       if (layer.width && layer.height) {
           node.resize(Math.max(layer.width, 0.01), Math.max(layer.height, 0.01));
       }
+
       parent.appendChild(node);
+
+      if (layer.isAbsolute && 'layoutPositioning' in node) {
+          (node as any).layoutPositioning = 'ABSOLUTE';
+      }
 
       if ((layer.type === 'FRAME' || layer.type === 'GROUP') && layer.children) {
         await createNodesFromJSON(layer.children, node as any, layer.x || 0, layer.y || 0);
       }
+      createdNodes.push(node);
     }
   }
+  return createdNodes;
 }

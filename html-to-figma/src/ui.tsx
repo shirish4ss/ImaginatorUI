@@ -11,9 +11,10 @@ const App = () => {
   const [viewport, setViewport] = useState('Desktop');
   const [isImporting, setIsImporting] = useState(false);
   const [settings, setSettings] = useState({
-    smartNaming: true,
-    extractStyles: true,
-    aiGrouping: false
+    autoLayout: true,
+    skipHidden: true,
+    importAsFrame: true,
+    smartNaming: true
   });
   const [extractedStyles, setExtractedStyles] = useState<{colors: string[], fonts: string[]}>({ colors: [], fonts: [] });
 
@@ -86,7 +87,7 @@ const App = () => {
       document.body.appendChild(tempDiv);
 
       setTimeout(async () => {
-        const { layers, styles } = await parseHtmlToFigma(tempDiv);
+        const { layers, styles } = await parseHtmlToFigma(tempDiv, settings);
         setExtractedStyles(styles);
         parent.postMessage({
             pluginMessage: {
@@ -177,16 +178,20 @@ const App = () => {
           <div className="tab-content">
             <div className="feature-grid">
               <div className="feature-card">
+                <span>Auto Layout</span>
+                <div className={`toggle ${settings.autoLayout ? 'on' : ''}`} onClick={() => toggleSetting('autoLayout')}></div>
+              </div>
+              <div className="feature-card">
+                <span>Skip Hidden</span>
+                <div className={`toggle ${settings.skipHidden ? 'on' : ''}`} onClick={() => toggleSetting('skipHidden')}></div>
+              </div>
+              <div className="feature-card">
+                <span>Import as Frame</span>
+                <div className={`toggle ${settings.importAsFrame ? 'on' : ''}`} onClick={() => toggleSetting('importAsFrame')}></div>
+              </div>
+              <div className="feature-card">
                 <span>Smart Naming</span>
                 <div className={`toggle ${settings.smartNaming ? 'on' : ''}`} onClick={() => toggleSetting('smartNaming')}></div>
-              </div>
-              <div className="feature-card">
-                <span>Extract Styles</span>
-                <div className={`toggle ${settings.extractStyles ? 'on' : ''}`} onClick={() => toggleSetting('extractStyles')}></div>
-              </div>
-              <div className="feature-card">
-                <span>AI Grouping</span>
-                <div className={`toggle ${settings.aiGrouping ? 'on' : ''}`} onClick={() => toggleSetting('aiGrouping')}></div>
               </div>
             </div>
           </div>

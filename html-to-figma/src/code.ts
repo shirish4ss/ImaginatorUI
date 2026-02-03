@@ -23,7 +23,11 @@ figma.ui.onmessage = async (msg) => {
         parent = selection[0] as any;
       }
 
-      await createNodesFromJSON(layers, parent);
+      const nodes = await createNodesFromJSON(layers, parent);
+      if (nodes.length > 0) {
+        figma.currentPage.selection = nodes;
+        figma.viewport.scrollAndZoomIntoView(nodes);
+      }
       figma.notify('Design imported successfully! ✨');
     } catch (error) {
       console.error(error);
