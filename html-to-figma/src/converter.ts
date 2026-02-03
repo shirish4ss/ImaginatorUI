@@ -21,19 +21,31 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
   for (const layer of sortedLayers) {
     let node: SceneNode | null = null;
 
-    const processFills = (fills: any[]) => {
-      if (!fills) return undefined;
+    const processFills = (fills: any[]): Paint[] => {
+      if (!fills) return [];
       return fills.map(fill => {
         if (fill.type === 'IMAGE' && fill.imageData) {
           const image = figma.createImage(new Uint8Array(fill.imageData));
           return {
             type: 'IMAGE',
-            scaleMode: 'FILL',
+            scaleMode: fill.scaleMode || 'FILL',
             imageHash: image.hash,
           };
         }
         return fill;
       });
+    };
+
+    const applyBorders = (node: any, layer: any) => {
+        if (layer.strokes) node.strokes = processFills(layer.strokes);
+        if (layer.strokeWeight) node.strokeWeight = layer.strokeWeight;
+        if (layer.individualStrokes) {
+            node.dashPattern = [0, 0]; // Reset
+            if (layer.individualStrokes.top !== undefined) node.strokeTopWeight = layer.individualStrokes.top;
+            if (layer.individualStrokes.right !== undefined) node.strokeRightWeight = layer.individualStrokes.right;
+            if (layer.individualStrokes.bottom !== undefined) node.strokeBottomWeight = layer.individualStrokes.bottom;
+            if (layer.individualStrokes.left !== undefined) node.strokeLeftWeight = layer.individualStrokes.left;
+        }
     };
 
     if (layer.type === 'TEXT') {
@@ -47,15 +59,14 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       }
       text.characters = layer.characters || "";
       if (layer.fontSize) text.fontSize = layer.fontSize;
-      if (layer.fills) text.fills = processFills(layer.fills);
+      if (layer.fills) text.fills = processFills(layer.fills) as Paint[];
       if (layer.lineHeight) text.lineHeight = layer.lineHeight;
       if (layer.letterSpacing) text.letterSpacing = layer.letterSpacing;
       node = text;
     } else if (layer.type === 'RECTANGLE') {
       const rect = figma.createRectangle();
-      if (layer.fills) rect.fills = processFills(layer.fills);
-      if (layer.strokes) rect.strokes = layer.strokes;
-      if (layer.strokeWeight) rect.strokeWeight = layer.strokeWeight;
+      if (layer.fills) rect.fills = processFills(layer.fills) as Paint[];
+      applyBorders(rect, layer);
       if (layer.cornerRadius) rect.cornerRadius = layer.cornerRadius;
       if (layer.topLeftRadius !== undefined) rect.topLeftRadius = layer.topLeftRadius;
       if (layer.topRightRadius !== undefined) rect.topRightRadius = layer.topRightRadius;
@@ -65,9 +76,8 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       node = rect;
     } else if (layer.type === 'FRAME' || layer.type === 'GROUP') {
       const frame = figma.createFrame();
-      if (layer.fills) frame.fills = processFills(layer.fills);
-      if (layer.strokes) frame.strokes = layer.strokes;
-      if (layer.strokeWeight) frame.strokeWeight = layer.strokeWeight;
+      if (layer.fills) frame.fills = processFills(layer.fills) as Paint[];
+      applyBorders(frame, layer);
       if (layer.cornerRadius) frame.cornerRadius = layer.cornerRadius;
       if (layer.topLeftRadius !== undefined) frame.topLeftRadius = layer.topLeftRadius;
       if (layer.topRightRadius !== undefined) frame.topRightRadius = layer.topRightRadius;
@@ -85,11 +95,18 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
           frame.paddingBottom = layer.paddingBottom;
           frame.primaryAxisAlignItems = layer.primaryAxisAlignItems;
           frame.counterAxisAlignItems = layer.counterAxisAlignItems;
+          if (layer.layoutWrap) frame.layoutWrap = layer.layoutWrap;
       }
       node = frame;
     }
 
     if (node) {
+      if (layer.layoutGrow !== undefined) (node as any).layoutGrow = layer.layoutGrow;
+      if (layer.layoutSizingHorizontal === 'FILL') {
+          if ('layoutSizingHorizontal' in node) (node as any).layoutSizingHorizontal = 'FILL';
+          else if ('layoutAlign' in node) (node as any).layoutAlign = 'STRETCH';
+      }
+
       node.x = (layer.x || 0) - parentX;
       node.y = (layer.y || 0) - parentY;
 
@@ -105,8 +122,18 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
           (node as any).layoutPositioning = 'ABSOLUTE';
       }
 
-      if ((layer.type === 'FRAME' || layer.type === 'GROUP') && layer.children) {
-        await createNodesFromJSON(layer.children, node as any, layer.x || 0, layer.y || 0);
+      if ((layer.type === 'FRAME' || layer.type === 'GROUP')) {
+        if (layer.children) {
+            await createNodesFromJSON(layer.children, node as any, layer.x || 0, layer.y || 0);
+        }
+
+        // Pseudo-elements
+        if (layer.before) {
+            await createNodesFromJSON([layer.before], node as any, layer.x || 0, layer.y || 0);
+        }
+        if (layer.after) {
+            await createNodesFromJSON([layer.after], node as any, layer.x || 0, layer.y || 0);
+        }
       }
       createdNodes.push(node);
     }

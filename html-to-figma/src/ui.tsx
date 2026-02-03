@@ -10,11 +10,13 @@ const App = () => {
   const [fileName, setFileName] = useState('');
   const [viewport, setViewport] = useState('Desktop');
   const [isImporting, setIsImporting] = useState(false);
+  const [importAll, setImportAll] = useState(false);
   const [settings, setSettings] = useState({
     autoLayout: true,
     skipHidden: true,
     importAsFrame: true,
-    smartNaming: true
+    smartNaming: true,
+    createStyles: true
   });
   const [extractedStyles, setExtractedStyles] = useState<{colors: string[], fonts: string[]}>({ colors: [], fonts: [] });
 
@@ -26,28 +28,76 @@ const App = () => {
 
   const copyBrowserScript = () => {
     const script = `
-      (function() {
-        function cleanup(el) {
-          const style = window.getComputedStyle(el);
-          const rect = el.getBoundingClientRect();
-          if (rect.width === 0 || rect.height === 0) return null;
-          const layer = {
-            name: el.tagName,
-            x: rect.left + window.scrollX,
-            y: rect.top + window.scrollY,
-            width: rect.width,
-            height: rect.height,
-            type: el.children.length === 0 && el.textContent.trim() ? 'TEXT' : 'FRAME',
-          };
-          // ... (simplified for this script)
-          return layer;
+(async function() {
+  console.log("HTML to Figma: Starting extraction...");
+
+  function parseColor(color) {
+    if (!color || color === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+    const match = color.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+    if (match) {
+      return {
+        r: parseInt(match[1]) / 255, g: parseInt(match[2]) / 255, b: parseInt(match[3]) / 255,
+        a: match[4] ? parseFloat(match[4]) : 1
+      };
+    }
+    return { r: 0, g: 0, b: 0, a: 1 };
+  }
+
+  async function traverse(el) {
+    const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if ((rect.width === 0 || rect.height === 0) && el.children.length === 0) return null;
+
+    const layer = {
+      name: el.className || el.tagName.toLowerCase(),
+      type: 'FRAME',
+      x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+      fills: [], children: []
+    };
+
+    const bgColor = style.backgroundColor;
+    if (bgColor && bgColor !== 'rgba(0, 0, 0, 0)' && bgColor !== 'transparent') {
+      const c = parseColor(bgColor);
+      layer.fills.push({ type: 'SOLID', color: { r: c.r, g: c.g, b: c.b }, opacity: c.a });
+    }
+
+    for (const child of el.childNodes) {
+      if (child.nodeType === 3) {
+        const text = child.textContent.trim();
+        if (text) {
+          const range = document.createRange(); range.selectNodeContents(child);
+          const tRect = range.getBoundingClientRect();
+          const c = parseColor(style.color);
+          layer.children.push({
+            type: 'TEXT', characters: child.textContent,
+            x: tRect.left, y: tRect.top, width: tRect.width, height: tRect.height,
+            fontSize: parseFloat(style.fontSize),
+            fills: [{ type: 'SOLID', color: { r: c.r, g: c.g, b: c.b }, opacity: c.a }]
+          });
         }
-        console.log(JSON.stringify(cleanup(document.body)));
-        alert('Data copied to console. Paste it into the plugin Code tab.');
-      })();
-    `;
+      } else if (child.nodeType === 1) {
+        const childLayer = await traverse(child);
+        if (childLayer) layer.children.push(childLayer);
+      }
+    }
+    return layer;
+  }
+
+  const result = await traverse(document.body);
+  const json = JSON.stringify({ layers: [result], styles: { colors: [], fonts: [] } });
+
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'figma_design.json';
+  a.click();
+
+  console.log("HTML to Figma: Extraction complete. File downloaded.");
+  alert("Design extracted! Upload the downloaded .json file in the 'Import' tab.");
+})();`;
     navigator.clipboard.writeText(script);
-    alert('Helper script copied to clipboard! Run it in your browser console.');
+    alert('AI-Helper script copied to clipboard! Run it in your browser console.');
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -64,52 +114,66 @@ const App = () => {
     }
   };
 
-  const handleImport = () => {
+  const handleImport = async () => {
+    if (!code && activeTab !== 'url') {
+        parent.postMessage({ pluginMessage: { type: 'notify', message: 'Please provide some content first!' } }, '*');
+        return;
+    }
+
     setIsImporting(true);
-    if (activeTab === 'url') {
-      // In a real plugin, this might trigger a backend fetch
-      // For now, we show the helper option
-      parent.postMessage({ pluginMessage: { type: 'notify', message: 'Use the Helper Script for perfect URL imports!' } }, '*');
-      setTimeout(() => setIsImporting(false), 2000);
-    } else {
+
+    const viewportsToImport = importAll ? Object.keys(viewports) : [viewport];
+
+    for (const vp of viewportsToImport) {
+      if (activeTab === 'url') {
+        parent.postMessage({ pluginMessage: { type: 'notify', message: 'Use the AI-Helper Script for perfect URL imports!' } }, '*');
+        break;
+      }
+
       const contentToImport = code;
-      if (!contentToImport) {
-          parent.postMessage({ pluginMessage: { type: 'notify', message: 'Please provide some HTML/CSS first!' } }, '*');
-          setIsImporting(false);
-          return;
+
+      // Check if content is JSON (from Helper Script)
+      try {
+          const jsonData = JSON.parse(contentToImport);
+          if (jsonData.layers) {
+              parent.postMessage({
+                  pluginMessage: {
+                      type: 'create-layers',
+                      layers: jsonData.layers,
+                      styles: jsonData.styles || { colors: [], fonts: [] },
+                      settings,
+                      viewport: vp,
+                      viewportWidth: viewports[vp]
+                  }
+              }, '*');
+              if (jsonData.styles) setExtractedStyles(jsonData.styles);
+              continue;
+          }
+      } catch (e) {
+          // Not JSON, proceed with HTML parsing
       }
 
       const iframe = document.createElement('iframe');
       iframe.style.position = 'absolute';
       iframe.style.left = '-9999px';
       iframe.style.top = '0';
-      iframe.style.width = `${viewports[viewport]}px`;
-      iframe.style.height = '2000px'; // Assume a reasonable height for parsing
+      iframe.style.width = `${viewports[vp]}px`;
+      iframe.style.height = '4000px';
       iframe.style.border = 'none';
       document.body.appendChild(iframe);
 
       const doc = iframe.contentDocument || iframe.contentWindow?.document;
       if (doc) {
         doc.open();
-        // Add a base style to avoid margin on body
-        const styledContent = `
-          <style>body { margin: 0; padding: 0; }</style>
-          ${contentToImport}
-        `;
+        const styledContent = `<style>body { margin: 0; padding: 0; overflow-x: hidden; font-family: sans-serif; }</style>${contentToImport}`;
         doc.write(styledContent);
         doc.close();
       }
 
-      // Wait for assets and styles to load within the iframe
-      setTimeout(async () => {
-        const targetBody = doc?.body || iframe.contentDocument?.body;
-        if (!targetBody) {
-            parent.postMessage({ pluginMessage: { type: 'notify', message: 'Failed to render content' } }, '*');
-            setIsImporting(false);
-            document.body.removeChild(iframe);
-            return;
-        }
+      await new Promise(resolve => setTimeout(resolve, 1500));
 
+      const targetBody = doc?.body || iframe.contentDocument?.body;
+      if (targetBody) {
         const { layers, styles } = await parseHtmlToFigma(targetBody, settings);
         setExtractedStyles(styles);
         parent.postMessage({
@@ -117,13 +181,16 @@ const App = () => {
                 type: 'create-layers',
                 layers,
                 styles,
-                settings
+                settings,
+                viewport: vp,
+                viewportWidth: viewports[vp]
             }
         }, '*');
-        document.body.removeChild(iframe);
-        setIsImporting(false);
-      }, 800); // Increased timeout for better rendering accuracy
+      }
+      document.body.removeChild(iframe);
     }
+
+    setIsImporting(false);
   };
 
   const toggleSetting = (key: keyof typeof settings) => {
@@ -138,13 +205,13 @@ const App = () => {
       </header>
 
       <div className="tabs">
-        {['url', 'upload', 'code', 'settings', 'styles'].map(tab => (
+        {['url', 'import', 'code', 'settings', 'styles'].map(tab => (
           <button
             key={tab}
-            className={activeTab === tab ? 'active' : ''}
-            onClick={() => setActiveTab(tab)}
+            className={activeTab === tab || (tab === 'import' && activeTab === 'upload') ? 'active' : ''}
+            onClick={() => setActiveTab(tab === 'import' ? 'upload' : tab)}
           >
-            {tab.charAt(0).toUpperCase() + tab.slice(1)}
+            {tab === 'url' ? 'URL' : tab.charAt(0).toUpperCase() + tab.slice(1)}
           </button>
         ))}
       </div>
@@ -159,9 +226,9 @@ const App = () => {
               onChange={(e) => setUrl(e.target.value)}
             />
             <button className="secondary-btn" onClick={copyBrowserScript} style={{ marginTop: '12px' }}>
-              Copy Helper Script
+              Copy AI-Helper Script
             </button>
-            <p className="hint">Due to security restrictions, some sites require our Helper Script to be run in the browser console for a perfect import.</p>
+            <p className="hint">Run this script in the browser console of the target site to bypass security and export high-fidelity JSON.</p>
           </div>
         )}
 
@@ -171,15 +238,15 @@ const App = () => {
                 <input
                     type="file"
                     id="file-input"
-                    accept=".html,.txt"
+                    accept=".html,.txt,.json"
                     onChange={handleFileUpload}
                     style={{ display: 'none' }}
                 />
                 <label htmlFor="file-input" className="secondary-btn" style={{ textAlign: 'center', display: 'block' }}>
-                    {fileName ? `Selected: ${fileName}` : 'Choose HTML File'}
+                    {fileName ? `Selected: ${fileName}` : 'Drop HTML or JSON'}
                 </label>
                 <p className="hint" style={{ textAlign: 'center', marginTop: '12px' }}>
-                    Upload an .html file to automatically extract its design.
+                    Supports raw .html or pre-parsed .json from the Helper Script.
                 </p>
             </div>
           </div>
@@ -189,9 +256,13 @@ const App = () => {
           <div className="tab-content">
             <label className="hint" style={{ marginBottom: '4px', display: 'block' }}>Paste HTML & CSS Code:</label>
             <textarea
-              placeholder="<div class='hero' style='background: blue;'>Hello World</div>"
+              spellCheck={false}
+              placeholder="<div class='hero' style='background: linear-gradient(to right, #00f2ff, #7000ff); padding: 50px;'>
+  <h1>Future of Design</h1>
+</div>"
               value={code}
               onChange={(e) => setCode(e.target.value)}
+              style={{ fontFamily: 'monospace' }}
             ></textarea>
             <p className="hint">Directly transform your code snippets into beautiful Figma layers.</p>
           </div>
@@ -232,23 +303,41 @@ const App = () => {
             <ul style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
               {extractedStyles.fonts.map(f => <li key={f}>{f}</li>)}
             </ul>
+            <button className="secondary-btn" style={{ marginTop: '16px' }} onClick={() => {
+                const blob = new Blob([JSON.stringify(extractedStyles, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'design_tokens.json';
+                a.click();
+            }}>
+                Export Design Tokens
+            </button>
           </div>
         )}
 
         {(activeTab === 'url' || activeTab === 'code') && (
           <div className="responsive-options">
-            <label>Generate for:</label>
-            <div className="chips">
-              {Object.keys(viewports).map(v => (
-                <span
-                  key={v}
-                  className={`chip ${viewport === v ? 'active' : ''}`}
-                  onClick={() => setViewport(v)}
-                >
-                  {v}
-                </span>
-              ))}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <label>Generate for:</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
+                    <span>All Viewports</span>
+                    <div className={`toggle mini ${importAll ? 'on' : ''}`} onClick={() => setImportAll(!importAll)}></div>
+                </div>
             </div>
+            {!importAll && (
+                <div className="chips">
+                {Object.keys(viewports).map(v => (
+                    <span
+                    key={v}
+                    className={`chip ${viewport === v ? 'active' : ''}`}
+                    onClick={() => setViewport(v)}
+                    >
+                    {v}
+                    </span>
+                ))}
+                </div>
+            )}
           </div>
         )}
       </main>

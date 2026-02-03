@@ -23,6 +23,19 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
       height: rect.height,
     };
 
+    // Pseudo-elements
+    const beforeStyle = window.getComputedStyle(el, '::before');
+    const afterStyle = window.getComputedStyle(el, '::after');
+
+    if (beforeStyle.content !== 'none' && beforeStyle.content !== '') {
+        const beforeLayer = parsePseudoElement(el, '::before', beforeStyle, rect);
+        if (beforeLayer) layer.before = beforeLayer;
+    }
+    if (afterStyle.content !== 'none' && afterStyle.content !== '') {
+        const afterLayer = parsePseudoElement(el, '::after', afterStyle, rect);
+        if (afterLayer) layer.after = afterLayer;
+    }
+
     // Fills
     const bgColor = style.backgroundColor;
     if (bgColor && bgColor !== 'rgba(0, 0, 0, 0)' && bgColor !== 'transparent') {
@@ -65,10 +78,17 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
 
         if (style.justifyContent === 'center') layer.primaryAxisAlignItems = 'CENTER';
         else if (style.justifyContent === 'flex-end') layer.primaryAxisAlignItems = 'MAX';
+        else if (style.justifyContent === 'space-between') layer.primaryAxisAlignItems = 'SPACE_BETWEEN';
 
         if (style.alignItems === 'center') layer.counterAxisAlignItems = 'CENTER';
         else if (style.alignItems === 'flex-end') layer.counterAxisAlignItems = 'MAX';
+
+        if (style.flexWrap === 'wrap') layer.layoutWrap = 'WRAP';
     }
+
+    // Flex item properties
+    if (style.flexGrow !== '0') layer.layoutGrow = parseFloat(style.flexGrow);
+    if (style.flexShrink !== '1') layer.layoutSizingHorizontal = 'FILL'; // Basic mapping
 
     const childNodes = Array.from(el.childNodes);
     for (const child of childNodes) {
@@ -147,11 +167,25 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
     }
 
     // Borders
-    const borderWidth = parseFloat(style.borderWidth);
-    if (borderWidth > 0) {
+    const borderTopWidth = parseFloat(style.borderTopWidth);
+    const borderRightWidth = parseFloat(style.borderRightWidth);
+    const borderBottomWidth = parseFloat(style.borderBottomWidth);
+    const borderLeftWidth = parseFloat(style.borderLeftWidth);
+
+    if (borderTopWidth > 0 || borderRightWidth > 0 || borderBottomWidth > 0 || borderLeftWidth > 0) {
         const strokeColor = parseColor(style.borderColor);
         layer.strokes = [{ type: 'SOLID', color: { r: strokeColor.r, g: strokeColor.g, b: strokeColor.b }, opacity: strokeColor.a }];
-        layer.strokeWeight = borderWidth;
+
+        if (borderTopWidth === borderRightWidth && borderTopWidth === borderBottomWidth && borderTopWidth === borderLeftWidth) {
+            layer.strokeWeight = borderTopWidth;
+        } else {
+            layer.individualStrokes = {
+                top: borderTopWidth,
+                right: borderRightWidth,
+                bottom: borderBottomWidth,
+                left: borderLeftWidth
+            };
+        }
     }
 
     // Overflow
@@ -175,7 +209,12 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
         if (src) {
             const imageData = await fetchImageAsBytes(src);
             if (imageData) {
-                layer.fills = [{ type: 'IMAGE', imageData }];
+                const objectFit = style.objectFit;
+                let scaleMode = 'FILL';
+                if (objectFit === 'contain') scaleMode = 'FIT';
+                else if (objectFit === 'none') scaleMode = 'TILE';
+
+                layer.fills = [{ type: 'IMAGE', imageData, scaleMode }];
             }
         }
     }
@@ -201,6 +240,32 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
     const zIndex = parseInt(style.zIndex);
     if (!isNaN(zIndex)) {
         layer.zIndex = zIndex;
+    }
+
+    return layer;
+  }
+
+  function parsePseudoElement(parentEl: HTMLElement, pseudo: string, style: CSSStyleDeclaration, parentRect: DOMRect) {
+    // Basic pseudo-element parsing
+    // In a real browser, we can't get boundingClientRect for pseudo-elements easily
+    // We assume they cover or are positioned relative to the parent
+    const content = style.content.replace(/['"]/g, '');
+    if (content === 'none' || content === '') return null;
+
+    const layer: any = {
+        name: pseudo,
+        type: content && content !== '""' ? 'TEXT' : 'FRAME',
+        characters: content !== '""' ? content : '',
+        width: parseFloat(style.width) || parentRect.width,
+        height: parseFloat(style.height) || parentRect.height,
+        x: parentRect.left + (parseFloat(style.left) || 0),
+        y: parentRect.top + (parseFloat(style.top) || 0),
+    };
+
+    const bgColor = style.backgroundColor;
+    if (bgColor && bgColor !== 'rgba(0, 0, 0, 0)' && bgColor !== 'transparent') {
+        const parsed = parseColor(bgColor);
+        layer.fills = [{ type: 'SOLID', color: { r: parsed.r, g: parsed.g, b: parsed.b }, opacity: parsed.a }];
     }
 
     return layer;
