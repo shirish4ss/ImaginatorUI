@@ -1,0 +1,75 @@
+export async function createNodesFromJSON(layers: any[], parent: BaseNode & ChildrenMixin, parentX = 0, parentY = 0) {
+  for (const layer of layers) {
+    let node: SceneNode | null = null;
+
+    const processFills = (fills: any[]) => {
+      if (!fills) return undefined;
+      return fills.map(fill => {
+        if (fill.type === 'IMAGE' && fill.imageData) {
+          const image = figma.createImage(new Uint8Array(fill.imageData));
+          return {
+            type: 'IMAGE',
+            scaleMode: 'FILL',
+            imageHash: image.hash,
+          };
+        }
+        return fill;
+      });
+    };
+
+    if (layer.type === 'TEXT') {
+      const text = figma.createText();
+      const fontName = layer.fontName || { family: "Inter", style: "Regular" };
+      try {
+        await figma.loadFontAsync(fontName);
+      } catch (e) {
+        console.log("Could not load font", fontName, "falling back to Inter Regular");
+        await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+      }
+      text.characters = layer.characters || "";
+      if (layer.fontSize) text.fontSize = layer.fontSize;
+      if (layer.fills) text.fills = processFills(layer.fills);
+      node = text;
+    } else if (layer.type === 'RECTANGLE') {
+      const rect = figma.createRectangle();
+      if (layer.fills) rect.fills = processFills(layer.fills);
+      if (layer.strokes) rect.strokes = layer.strokes;
+      if (layer.strokeWeight) rect.strokeWeight = layer.strokeWeight;
+      if (layer.cornerRadius) rect.cornerRadius = layer.cornerRadius;
+      if (layer.effects) rect.effects = layer.effects.filter((e: any) => e !== null);
+      node = rect;
+    } else if (layer.type === 'FRAME' || layer.type === 'GROUP') {
+      const frame = figma.createFrame();
+      if (layer.fills) frame.fills = processFills(layer.fills);
+      if (layer.strokes) frame.strokes = layer.strokes;
+      if (layer.strokeWeight) frame.strokeWeight = layer.strokeWeight;
+      if (layer.cornerRadius) frame.cornerRadius = layer.cornerRadius;
+      if (layer.effects) frame.effects = layer.effects.filter((e: any) => e !== null);
+
+      if (layer.layoutMode && layer.layoutMode !== 'NONE') {
+          frame.layoutMode = layer.layoutMode;
+          frame.itemSpacing = layer.itemSpacing;
+          frame.paddingLeft = layer.paddingLeft;
+          frame.paddingRight = layer.paddingRight;
+          frame.paddingTop = layer.paddingTop;
+          frame.paddingBottom = layer.paddingBottom;
+          frame.primaryAxisAlignItems = layer.primaryAxisAlignItems;
+          frame.counterAxisAlignItems = layer.counterAxisAlignItems;
+      }
+      node = frame;
+    }
+
+    if (node) {
+      node.x = (layer.x || 0) - parentX;
+      node.y = (layer.y || 0) - parentY;
+      if (layer.width && layer.height) {
+          node.resize(Math.max(layer.width, 0.01), Math.max(layer.height, 0.01));
+      }
+      parent.appendChild(node);
+
+      if ((layer.type === 'FRAME' || layer.type === 'GROUP') && layer.children) {
+        await createNodesFromJSON(layer.children, node as any, layer.x || 0, layer.y || 0);
+      }
+    }
+  }
+}

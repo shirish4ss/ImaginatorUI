@@ -1,0 +1,10 @@
+{
+  "name": "HTML to Perfect Design 2026",
+  "id": "html-to-perfect-design-2026",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "capabilities": [],
+  "enableProposedApi": false,
+  "editorType": ["figma"]
+}

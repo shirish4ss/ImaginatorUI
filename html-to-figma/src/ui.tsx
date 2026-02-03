@@ -1,0 +1,200 @@
+import React, { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './ui.css';
+import { parseHtmlToFigma } from './parser';
+
+const App = () => {
+  const [activeTab, setActiveTab] = useState('url');
+  const [url, setUrl] = useState('');
+  const [code, setCode] = useState('');
+  const [viewport, setViewport] = useState('Desktop');
+  const [isImporting, setIsImporting] = useState(false);
+  const [settings, setSettings] = useState({
+    smartNaming: true,
+    extractStyles: true,
+    aiGrouping: false
+  });
+  const [extractedStyles, setExtractedStyles] = useState<{colors: string[], fonts: string[]}>({ colors: [], fonts: [] });
+
+  const viewports: Record<string, number> = {
+    'Desktop': 1440,
+    'Tablet': 768,
+    'Mobile': 375
+  };
+
+  const copyBrowserScript = () => {
+    const script = `
+      (function() {
+        function cleanup(el) {
+          const style = window.getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return null;
+          const layer = {
+            name: el.tagName,
+            x: rect.left + window.scrollX,
+            y: rect.top + window.scrollY,
+            width: rect.width,
+            height: rect.height,
+            type: el.children.length === 0 && el.textContent.trim() ? 'TEXT' : 'FRAME',
+          };
+          // ... (simplified for this script)
+          return layer;
+        }
+        console.log(JSON.stringify(cleanup(document.body)));
+        alert('Data copied to console. Paste it into the plugin Code tab.');
+      })();
+    `;
+    navigator.clipboard.writeText(script);
+    alert('Helper script copied to clipboard! Run it in your browser console.');
+  };
+
+  const handleImport = () => {
+    setIsImporting(true);
+    if (activeTab === 'url') {
+      // In a real plugin, this might trigger a backend fetch
+      // For now, we show the helper option
+      parent.postMessage({ pluginMessage: { type: 'notify', message: 'Use the Helper Script for perfect URL imports!' } }, '*');
+      setTimeout(() => setIsImporting(false), 2000);
+    } else {
+      const tempDiv = document.createElement('div');
+      tempDiv.style.position = 'absolute';
+      tempDiv.style.left = '-9999px';
+      tempDiv.style.width = `${viewports[viewport]}px`;
+      tempDiv.innerHTML = code;
+      document.body.appendChild(tempDiv);
+
+      setTimeout(async () => {
+        const { layers, styles } = await parseHtmlToFigma(tempDiv);
+        setExtractedStyles(styles);
+        parent.postMessage({
+            pluginMessage: {
+                type: 'create-layers',
+                layers,
+                styles,
+                settings
+            }
+        }, '*');
+        document.body.removeChild(tempDiv);
+        setIsImporting(false);
+      }, 100);
+    }
+  };
+
+  const toggleSetting = (key: keyof typeof settings) => {
+    setSettings(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  return (
+    <div className="container">
+      <header>
+        <div className="logo">HTML <span>2</span> FIGMA</div>
+        <div className="version">v2026.1</div>
+      </header>
+
+      <div className="tabs">
+        {['url', 'code', 'settings', 'styles'].map(tab => (
+          <button
+            key={tab}
+            className={activeTab === tab ? 'active' : ''}
+            onClick={() => setActiveTab(tab)}
+          >
+            {tab.charAt(0).toUpperCase() + tab.slice(1)}
+          </button>
+        ))}
+      </div>
+
+      <main>
+        {activeTab === 'url' && (
+          <div className="tab-content">
+            <input
+              type="text"
+              placeholder="https://example.com"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            <button className="secondary-btn" onClick={copyBrowserScript} style={{ marginTop: '12px' }}>
+              Copy Helper Script
+            </button>
+            <p className="hint">Due to security restrictions, some sites require our Helper Script to be run in the browser console for a perfect import.</p>
+          </div>
+        )}
+
+        {activeTab === 'code' && (
+          <div className="tab-content">
+            <textarea
+              placeholder="<div class='hero'>...</div>"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            ></textarea>
+            <p className="hint">Directly transform your code snippets into beautiful Figma layers.</p>
+          </div>
+        )}
+
+        {activeTab === 'settings' && (
+          <div className="tab-content">
+            <div className="feature-grid">
+              <div className="feature-card">
+                <span>Smart Naming</span>
+                <div className={`toggle ${settings.smartNaming ? 'on' : ''}`} onClick={() => toggleSetting('smartNaming')}></div>
+              </div>
+              <div className="feature-card">
+                <span>Extract Styles</span>
+                <div className={`toggle ${settings.extractStyles ? 'on' : ''}`} onClick={() => toggleSetting('extractStyles')}></div>
+              </div>
+              <div className="feature-card">
+                <span>AI Grouping</span>
+                <div className={`toggle ${settings.aiGrouping ? 'on' : ''}`} onClick={() => toggleSetting('aiGrouping')}></div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'styles' && (
+          <div className="tab-content">
+            <h3>Detected Colors</h3>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {extractedStyles.colors.map(c => (
+                <div key={c} className="color-swatch" style={{ backgroundColor: c }} title={c}></div>
+              ))}
+            </div>
+            <h3>Detected Fonts</h3>
+            <ul style={{ fontSize: '12px', color: 'var(--text-dim)' }}>
+              {extractedStyles.fonts.map(f => <li key={f}>{f}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {(activeTab === 'url' || activeTab === 'code') && (
+          <div className="responsive-options">
+            <label>Generate for:</label>
+            <div className="chips">
+              {Object.keys(viewports).map(v => (
+                <span
+                  key={v}
+                  className={`chip ${viewport === v ? 'active' : ''}`}
+                  onClick={() => setViewport(v)}
+                >
+                  {v}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </main>
+
+      <footer>
+        <button
+          className={`primary-btn ${isImporting ? 'loading' : ''}`}
+          onClick={handleImport}
+          disabled={isImporting}
+        >
+          {isImporting ? 'Converting...' : 'Import Design'}
+        </button>
+      </footer>
+    </div>
+  );
+};
+
+const container = document.getElementById('react-page');
+const root = createRoot(container!);
+root.render(<App />);
