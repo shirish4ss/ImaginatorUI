@@ -7,6 +7,7 @@ const App = () => {
   const [activeTab, setActiveTab] = useState('url');
   const [url, setUrl] = useState('');
   const [code, setCode] = useState('');
+  const [fileName, setFileName] = useState('');
   const [viewport, setViewport] = useState('Desktop');
   const [isImporting, setIsImporting] = useState(false);
   const [settings, setSettings] = useState({
@@ -48,6 +49,20 @@ const App = () => {
     alert('Helper script copied to clipboard! Run it in your browser console.');
   };
 
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setFileName(file.name);
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const content = event.target?.result as string;
+        setCode(content);
+        setActiveTab('code');
+      };
+      reader.readAsText(file);
+    }
+  };
+
   const handleImport = () => {
     setIsImporting(true);
     if (activeTab === 'url') {
@@ -56,11 +71,18 @@ const App = () => {
       parent.postMessage({ pluginMessage: { type: 'notify', message: 'Use the Helper Script for perfect URL imports!' } }, '*');
       setTimeout(() => setIsImporting(false), 2000);
     } else {
+      const contentToImport = code;
+      if (!contentToImport) {
+          parent.postMessage({ pluginMessage: { type: 'notify', message: 'Please provide some HTML/CSS first!' } }, '*');
+          setIsImporting(false);
+          return;
+      }
+
       const tempDiv = document.createElement('div');
       tempDiv.style.position = 'absolute';
       tempDiv.style.left = '-9999px';
       tempDiv.style.width = `${viewports[viewport]}px`;
-      tempDiv.innerHTML = code;
+      tempDiv.innerHTML = contentToImport;
       document.body.appendChild(tempDiv);
 
       setTimeout(async () => {
@@ -92,7 +114,7 @@ const App = () => {
       </header>
 
       <div className="tabs">
-        {['url', 'code', 'settings', 'styles'].map(tab => (
+        {['url', 'upload', 'code', 'settings', 'styles'].map(tab => (
           <button
             key={tab}
             className={activeTab === tab ? 'active' : ''}
@@ -119,10 +141,31 @@ const App = () => {
           </div>
         )}
 
+        {activeTab === 'upload' && (
+          <div className="tab-content">
+            <div className="upload-area">
+                <input
+                    type="file"
+                    id="file-input"
+                    accept=".html,.txt"
+                    onChange={handleFileUpload}
+                    style={{ display: 'none' }}
+                />
+                <label htmlFor="file-input" className="secondary-btn" style={{ textAlign: 'center', display: 'block' }}>
+                    {fileName ? `Selected: ${fileName}` : 'Choose HTML File'}
+                </label>
+                <p className="hint" style={{ textAlign: 'center', marginTop: '12px' }}>
+                    Upload an .html file to automatically extract its design.
+                </p>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'code' && (
           <div className="tab-content">
+            <label className="hint" style={{ marginBottom: '4px', display: 'block' }}>Paste HTML & CSS Code:</label>
             <textarea
-              placeholder="<div class='hero'>...</div>"
+              placeholder="<div class='hero' style='background: blue;'>Hello World</div>"
               value={code}
               onChange={(e) => setCode(e.target.value)}
             ></textarea>
@@ -195,6 +238,32 @@ const App = () => {
   );
 };
 
-const container = document.getElementById('react-page');
-const root = createRoot(container!);
-root.render(<App />);
+const init = () => {
+  console.log("HTML 2 FIGMA UI Initializing...");
+  try {
+    const container = document.getElementById('react-page');
+    if (!container) {
+        throw new Error("Could not find react-page container");
+    }
+    const root = createRoot(container);
+    root.render(<App />);
+    console.log("React app rendered successfully");
+  } catch (error) {
+    console.error("UI Initialization Error:", error);
+    document.body.innerHTML = `<div style="color: white; padding: 20px;">
+        <h2>Initialization Error</h2>
+        <p>${error instanceof Error ? error.message : String(error)}</p>
+    </div>`;
+  }
+};
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+} else {
+    init();
+}
+
+window.onerror = (message, source, lineno, colno, error) => {
+    console.error("Global Error:", message, error);
+    return false;
+};

@@ -287,3 +287,15 @@ ul li {
   background: rgba(255, 255, 255, 0.1);
   border-color: var(--text-dim);
 }
+
+.upload-area {
+  border: 2px dashed var(--border);
+  border-radius: 16px;
+  padding: 40px 20px;
+  transition: all 0.3s;
+}
+
+.upload-area:hover {
+  border-color: var(--primary);
+  background: rgba(14, 165, 233, 0.05);
+}

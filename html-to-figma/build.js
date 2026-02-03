@@ -31,10 +31,25 @@ async function build() {
   // Also need to handle CSS. esbuild will produce ui.css if imported.
   // Actually, let's just inline everything into ui.html for simplicity in Figma
   const uiJs = fs.readFileSync('dist/ui.js', 'utf8');
-  const uiCss = fs.readFileSync('dist/ui.css', 'utf8');
-  const uiHtml = fs.readFileSync('src/ui.html', 'utf8')
-    .replace('<link rel="stylesheet" href="ui.css">', `<style>${uiCss}</style>`) // in case I add it
-    .replace('<script src="ui.js"></script>', `<style>${uiCss}</style><script>${uiJs}</script>`);
+  const uiCss = fs.existsSync('dist/ui.css') ? fs.readFileSync('dist/ui.css', 'utf8') : '';
+
+  let uiHtml = fs.readFileSync('src/ui.html', 'utf8');
+
+  // Inject CSS into head if possible, otherwise after the div
+  const styleTag = `<style>${uiCss}</style>`;
+  if (uiHtml.includes('</head>')) {
+      uiHtml = uiHtml.replace('</head>', `${styleTag}</head>`);
+  } else {
+      uiHtml = uiHtml.replace('<div id="react-page"></div>', `<div id="react-page"></div>${styleTag}`);
+  }
+
+  // Inject JS
+  const scriptTag = `<script>${uiJs}</script>`;
+  if (uiHtml.includes('<script src="ui.js"></script>')) {
+      uiHtml = uiHtml.replace('<script src="ui.js"></script>', scriptTag);
+  } else {
+      uiHtml = uiHtml + scriptTag;
+  }
 
   fs.writeFileSync('dist/ui.html', uiHtml);
 
