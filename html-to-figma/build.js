@@ -3,7 +3,6 @@ const fs = require('fs');
 const path = require('path');
 
 async function build() {
-  // Ensure dist exists
   if (!fs.existsSync('dist')) {
     fs.mkdirSync('dist');
   }
@@ -14,46 +13,50 @@ async function build() {
     bundle: true,
     platform: 'node',
     outfile: 'dist/code.js',
-  }).catch(() => process.exit(1));
+    minify: true,
+  });
 
   // Build ui.tsx
+  // We'll let it write to dist temporarily to get the files
   await esbuild.build({
     entryPoints: ['src/ui.tsx'],
     bundle: true,
-    outfile: 'dist/ui.js',
+    minify: true,
+    outdir: 'dist',
     loader: { '.tsx': 'tsx', '.css': 'css' },
-  }).catch(() => process.exit(1));
+  });
 
-  // Copy ui.html and inject CSS/JS if we wanted,
-  // but for now let's just copy it and the generated ui.js/ui.css
-  fs.copyFileSync('src/ui.html', 'dist/ui.html');
+  const js = fs.readFileSync('dist/ui.js', 'utf8');
+  const css = fs.existsSync('dist/ui.css') ? fs.readFileSync('dist/ui.css', 'utf8') : '';
 
-  // Also need to handle CSS. esbuild will produce ui.css if imported.
-  // Actually, let's just inline everything into ui.html for simplicity in Figma
-  const uiJs = fs.readFileSync('dist/ui.js', 'utf8');
-  const uiCss = fs.existsSync('dist/ui.css') ? fs.readFileSync('dist/ui.css', 'utf8') : '';
+  // Escape </script to prevent breaking the inlined script tag
+  const escapedJs = js.replace(/<\/script/gi, '<\\/script');
 
-  let uiHtml = fs.readFileSync('src/ui.html', 'utf8');
+  const htmlContent = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { background-color: #020617; margin: 0; overflow: hidden; }
+    ${css}
+  </style>
+</head>
+<body>
+  <div id="react-page"></div>
+  <script>${escapedJs}</script>
+</body>
+</html>`;
 
-  // Inject CSS into head if possible, otherwise after the div
-  const styleTag = `<style>${uiCss}</style>`;
-  if (uiHtml.includes('</head>')) {
-      uiHtml = uiHtml.replace('</head>', `${styleTag}</head>`);
-  } else {
-      uiHtml = uiHtml.replace('<div id="react-page"></div>', `<div id="react-page"></div>${styleTag}`);
-  }
+  fs.writeFileSync('dist/ui.html', htmlContent);
 
-  // Inject JS
-  const scriptTag = `<script>${uiJs}</script>`;
-  if (uiHtml.includes('<script src="ui.js"></script>')) {
-      uiHtml = uiHtml.replace('<script src="ui.js"></script>', scriptTag);
-  } else {
-      uiHtml = uiHtml + scriptTag;
-  }
-
-  fs.writeFileSync('dist/ui.html', uiHtml);
+  // Cleanup temp files
+  if (fs.existsSync('dist/ui.js')) fs.unlinkSync('dist/ui.js');
+  if (fs.existsSync('dist/ui.css')) fs.unlinkSync('dist/ui.css');
 
   console.log('Build complete');
 }
 
-build();
+build().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
