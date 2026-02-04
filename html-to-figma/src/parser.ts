@@ -69,26 +69,51 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
 
     // Check for layout
     if (options.autoLayout !== false && (style.display === 'flex' || style.display === 'grid')) {
-        layer.layoutMode = style.flexDirection === 'column' ? 'VERTICAL' : 'HORIZONTAL';
+        layer.layoutMode = (style.flexDirection === 'column' || style.display === 'grid') ? 'VERTICAL' : 'HORIZONTAL';
         layer.itemSpacing = parseFloat(style.gap) || 0;
         layer.paddingLeft = parseFloat(style.paddingLeft);
         layer.paddingRight = parseFloat(style.paddingRight);
         layer.paddingTop = parseFloat(style.paddingTop);
         layer.paddingBottom = parseFloat(style.paddingBottom);
 
+        // Primary Axis
         if (style.justifyContent === 'center') layer.primaryAxisAlignItems = 'CENTER';
-        else if (style.justifyContent === 'flex-end') layer.primaryAxisAlignItems = 'MAX';
+        else if (style.justifyContent === 'flex-end' || style.justifyContent === 'end') layer.primaryAxisAlignItems = 'MAX';
         else if (style.justifyContent === 'space-between') layer.primaryAxisAlignItems = 'SPACE_BETWEEN';
+        else layer.primaryAxisAlignItems = 'MIN';
 
+        // Counter Axis
         if (style.alignItems === 'center') layer.counterAxisAlignItems = 'CENTER';
-        else if (style.alignItems === 'flex-end') layer.counterAxisAlignItems = 'MAX';
+        else if (style.alignItems === 'flex-end' || style.alignItems === 'end') layer.counterAxisAlignItems = 'MAX';
+        else if (style.alignItems === 'baseline') layer.counterAxisAlignItems = 'BASELINE';
+        else layer.counterAxisAlignItems = 'MIN';
 
         if (style.flexWrap === 'wrap') layer.layoutWrap = 'WRAP';
+
+        // Grid specific
+        if (style.display === 'grid') {
+            const gridCols = style.gridTemplateColumns.split(' ').length;
+            if (gridCols > 1) {
+                layer.layoutMode = 'HORIZONTAL';
+                layer.layoutWrap = 'WRAP';
+            }
+        }
     }
 
     // Flex item properties
     if (style.flexGrow !== '0') layer.layoutGrow = parseFloat(style.flexGrow);
-    if (style.flexShrink !== '1') layer.layoutSizingHorizontal = 'FILL'; // Basic mapping
+    if (style.alignSelf && style.alignSelf !== 'auto') {
+        if (style.alignSelf === 'stretch') layer.layoutAlign = 'STRETCH';
+        else if (style.alignSelf === 'center') layer.counterAxisAlignItems = 'CENTER';
+    }
+
+    // Sizing
+    if (style.width.includes('%') || style.flexBasis.includes('%') || style.flexGrow !== '0') {
+        layer.layoutSizingHorizontal = 'FILL';
+    }
+    if (style.height.includes('%') || (style.alignSelf === 'stretch' && style.flexDirection !== 'column')) {
+        layer.layoutSizingVertical = 'FILL';
+    }
 
     const childNodes = Array.from(el.childNodes);
     for (const child of childNodes) {
@@ -109,6 +134,9 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
                         height: textRect.height,
                         characters: child.textContent || "",
                         fontSize: parseFloat(style.fontSize),
+                        letterSpacing: style.letterSpacing !== 'normal' ? { value: parseFloat(style.letterSpacing), unit: 'PIXELS' } : undefined,
+                        textCase: (style.textTransform === 'uppercase' ? 'UPPER' : style.textTransform === 'lowercase' ? 'LOWER' : style.textTransform === 'capitalize' ? 'TITLE' : 'ORIGINAL') as any,
+                        textDecoration: (style.textDecorationLine.includes('underline') ? 'UNDERLINE' : style.textDecorationLine.includes('line-through') ? 'STRIKETHROUGH' : 'NONE') as any,
                     };
 
                     const lineHeight = style.lineHeight;
@@ -202,6 +230,9 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
         }
     }
 
+    // Box Sizing
+    layer.boxSizing = style.boxSizing;
+
     // Image handling for <img> tags
     if (el.tagName === 'IMG') {
         layer.type = 'RECTANGLE';
@@ -220,16 +251,10 @@ export async function parseHtmlToFigma(element: HTMLElement, options: any = {}):
     }
 
     // SVG handling
-    if (el.tagName === 'svg') {
-        layer.type = 'RECTANGLE';
-        const svgData = new XMLSerializer().serializeToString(el);
-        const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(svgBlob);
-        const imageData = await fetchImageAsBytes(url);
-        if (imageData) {
-            layer.fills = [{ type: 'IMAGE', imageData }];
-        }
-        URL.revokeObjectURL(url);
+    if (el.tagName === 'svg' || el.tagName === 'SVG') {
+        layer.type = 'SVG';
+        layer.svg = new XMLSerializer().serializeToString(el);
+        return layer; // Don't traverse SVG children
     }
 
     // Handle absolute positioning
@@ -336,10 +361,23 @@ function parseGradient(gradientStr: string) {
     const parts = matches[1].split(/,(?![^(]*\))/).map(p => p.trim());
     const stops: any[] = [];
 
+    let angle = 180; // default to-bottom
     let startIndex = 0;
-    // Skip directional part
-    if (parts[0].includes('deg') || parts[0].includes('to ') || parts[0].includes('at ')) {
-        startIndex = 1;
+
+    if (isLinear) {
+        if (parts[0].includes('deg')) {
+            angle = parseFloat(parts[0]);
+            startIndex = 1;
+        } else if (parts[0].includes('to ')) {
+            if (parts[0].includes('right')) angle = 90;
+            if (parts[0].includes('left')) angle = 270;
+            if (parts[0].includes('top')) angle = 0;
+            if (parts[0].includes('bottom')) angle = 180;
+            if (parts[0].includes('top right')) angle = 45;
+            startIndex = 1;
+        }
+    } else if (isRadial) {
+        if (parts[0].includes('at ')) startIndex = 1;
     }
 
     const colorParts = parts.slice(startIndex);
@@ -360,15 +398,23 @@ function parseGradient(gradientStr: string) {
     });
 
     if (isLinear) {
+        const rad = (angle - 90) * (Math.PI / 180);
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+
+        // This is a simplified mapping for Figma's gradientTransform
         return {
             type: 'GRADIENT_LINEAR',
-            gradientTransform: [[0, 1, 0], [-1, 0, 1]], // Simple top-to-bottom
+            gradientTransform: [
+                [cos, sin, (1 - cos - sin) / 2],
+                [-sin, cos, (1 + sin - cos) / 2]
+            ],
             gradientStops: stops
         };
     } else {
         return {
             type: 'GRADIENT_RADIAL',
-            gradientTransform: [[1, 0, 0], [0, 1, 0]], // Simple center-based
+            gradientTransform: [[1, 0, 0], [0, 1, 0]],
             gradientStops: stops
         };
     }

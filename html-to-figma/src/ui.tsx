@@ -10,6 +10,7 @@ const App = () => {
   const [fileName, setFileName] = useState('');
   const [viewport, setViewport] = useState('Desktop');
   const [isImporting, setIsImporting] = useState(false);
+  const [importStatus, setImportStatus] = useState('');
   const [importAll, setImportAll] = useState(false);
   const [settings, setSettings] = useState({
     autoLayout: true,
@@ -46,19 +47,38 @@ const App = () => {
   async function traverse(el) {
     const style = window.getComputedStyle(el);
     const rect = el.getBoundingClientRect();
-    if ((rect.width === 0 || rect.height === 0) && el.children.length === 0) return null;
+    if ((rect.width === 0 || rect.height === 0) && el.children.length === 0 && el.tagName !== 'IMG') return null;
+
+    if (el.tagName === 'svg' || el.tagName === 'SVG') {
+      return {
+        type: 'SVG',
+        name: 'svg',
+        x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+        svg: new XMLSerializer().serializeToString(el)
+      };
+    }
 
     const layer = {
-      name: el.className || el.tagName.toLowerCase(),
+      name: (typeof el.className === 'string' ? el.className.split(' ')[0] : '') || el.tagName.toLowerCase(),
       type: 'FRAME',
       x: rect.left, y: rect.top, width: rect.width, height: rect.height,
-      fills: [], children: []
+      fills: [], children: [],
+      zIndex: parseInt(style.zIndex) || 0
     };
 
     const bgColor = style.backgroundColor;
     if (bgColor && bgColor !== 'rgba(0, 0, 0, 0)' && bgColor !== 'transparent') {
       const c = parseColor(bgColor);
       layer.fills.push({ type: 'SOLID', color: { r: c.r, g: c.g, b: c.b }, opacity: c.a });
+    }
+
+    if (style.display === 'flex' || style.display === 'grid') {
+      layer.layoutMode = (style.flexDirection === 'column' || style.display === 'grid') ? 'VERTICAL' : 'HORIZONTAL';
+      layer.itemSpacing = parseFloat(style.gap) || 0;
+      layer.paddingLeft = parseFloat(style.paddingLeft);
+      layer.paddingRight = parseFloat(style.paddingRight);
+      layer.paddingTop = parseFloat(style.paddingTop);
+      layer.paddingBottom = parseFloat(style.paddingBottom);
     }
 
     for (const child of el.childNodes) {
@@ -72,6 +92,9 @@ const App = () => {
             type: 'TEXT', characters: child.textContent,
             x: tRect.left, y: tRect.top, width: tRect.width, height: tRect.height,
             fontSize: parseFloat(style.fontSize),
+            letterSpacing: style.letterSpacing !== 'normal' ? { value: parseFloat(style.letterSpacing), unit: 'PIXELS' } : undefined,
+            textCase: (style.textTransform === 'uppercase' ? 'UPPER' : style.textTransform === 'lowercase' ? 'LOWER' : style.textTransform === 'capitalize' ? 'TITLE' : 'ORIGINAL'),
+            textDecoration: (style.textDecorationLine.includes('underline') ? 'UNDERLINE' : style.textDecorationLine.includes('line-through') ? 'STRIKETHROUGH' : 'NONE'),
             fills: [{ type: 'SOLID', color: { r: c.r, g: c.g, b: c.b }, opacity: c.a }]
           });
         }
@@ -121,10 +144,12 @@ const App = () => {
     }
 
     setIsImporting(true);
+    setImportStatus('Initializing conversion engine...');
 
     const viewportsToImport = importAll ? Object.keys(viewports) : [viewport];
 
     for (const vp of viewportsToImport) {
+      setImportStatus(`Processing ${vp} viewport...`);
       if (activeTab === 'url') {
         parent.postMessage({ pluginMessage: { type: 'notify', message: 'Use the AI-Helper Script for perfect URL imports!' } }, '*');
         break;
@@ -191,6 +216,7 @@ const App = () => {
     }
 
     setIsImporting(false);
+    setImportStatus('');
   };
 
   const toggleSetting = (key: keyof typeof settings) => {
@@ -343,6 +369,7 @@ const App = () => {
       </main>
 
       <footer>
+        {importStatus && <div className="status-msg">{importStatus}</div>}
         <button
           className={`primary-btn ${isImporting ? 'loading' : ''}`}
           onClick={handleImport}

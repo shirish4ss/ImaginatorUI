@@ -15,8 +15,15 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
     }
   }
 
-  // Sort layers by z-index if available
-  const sortedLayers = [...layers].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+  // Sort layers by z-index and preserve DOM order as secondary sort
+  const sortedLayers = layers.map((layer, index) => ({ layer, index }))
+    .sort((a, b) => {
+      const zA = a.layer.zIndex || 0;
+      const zB = b.layer.zIndex || 0;
+      if (zA !== zB) return zA - zB;
+      return a.index - b.index;
+    })
+    .map(item => item.layer);
 
   for (const layer of sortedLayers) {
     let node: SceneNode | null = null;
@@ -62,6 +69,8 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
       if (layer.fills) text.fills = processFills(layer.fills) as Paint[];
       if (layer.lineHeight) text.lineHeight = layer.lineHeight;
       if (layer.letterSpacing) text.letterSpacing = layer.letterSpacing;
+      if (layer.textCase) text.textCase = layer.textCase;
+      if (layer.textDecoration) text.textDecoration = layer.textDecoration;
       node = text;
     } else if (layer.type === 'RECTANGLE') {
       const rect = figma.createRectangle();
@@ -98,13 +107,35 @@ export async function createNodesFromJSON(layers: any[], parent: BaseNode & Chil
           if (layer.layoutWrap) frame.layoutWrap = layer.layoutWrap;
       }
       node = frame;
+    } else if (layer.type === 'SVG' && layer.svg) {
+      try {
+        node = figma.createNodeFromSvg(layer.svg);
+      } catch (e) {
+        console.error("Failed to create node from SVG", e);
+        // Fallback to a rectangle if SVG fails
+        node = figma.createRectangle();
+        (node as RectangleNode).fills = [{ type: 'SOLID', color: { r: 0.5, g: 0.5, b: 0.5 }, opacity: 0.5 }];
+      }
     }
 
     if (node) {
       if (layer.layoutGrow !== undefined) (node as any).layoutGrow = layer.layoutGrow;
+
       if (layer.layoutSizingHorizontal === 'FILL') {
           if ('layoutSizingHorizontal' in node) (node as any).layoutSizingHorizontal = 'FILL';
           else if ('layoutAlign' in node) (node as any).layoutAlign = 'STRETCH';
+      } else if (layer.layoutSizingHorizontal === 'HUG') {
+          if ('layoutSizingHorizontal' in node) (node as any).layoutSizingHorizontal = 'HUG';
+      }
+
+      if (layer.layoutSizingVertical === 'FILL') {
+          if ('layoutSizingVertical' in node) (node as any).layoutSizingVertical = 'FILL';
+      } else if (layer.layoutSizingVertical === 'HUG') {
+          if ('layoutSizingVertical' in node) (node as any).layoutSizingVertical = 'HUG';
+      }
+
+      if (layer.layoutAlign) {
+          if ('layoutAlign' in node) (node as any).layoutAlign = layer.layoutAlign;
       }
 
       node.x = (layer.x || 0) - parentX;
